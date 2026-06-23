@@ -1,0 +1,329 @@
+{
+  "name": "ReviewPilot",
+  "nodes": [
+    {
+      "parameters": {
+        "sendTo": "={{ $env.ALERT_EMAIL }}",
+        "subject": "=Code Review Report — {{$json.commitCount}} commits to {{$json.repoName}}",
+        "message": "={{$json.reportHtml}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1296,
+        192
+      ],
+      "id": "df09e01f-ddcf-404f-a525-41a67168c42e",
+      "name": "Send a message",
+      "webhookId": "edec3ffa-1bc6-4cc8-aefa-1a34423c3471",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "TjoVtA6jKzO5RnTP",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "github-push",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -368,
+        0
+      ],
+      "id": "7da044f3-def7-4c99-b80f-4ae826d7a236",
+      "name": "push event",
+      "webhookId": "336dff80-7c87-4000-90c7-90cfd56865a4"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $json.body.repository.full_name }}/commits/{{ $('push event').first().json.body.after }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $env.GITHUB_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -64,
+        -160
+      ],
+      "id": "3b7b897c-e4f7-4467-bb2e-f429ef6607ba",
+      "name": "extracting diff"
+    },
+    {
+      "parameters": {
+        "jsCode": "const files = $input.first().json.files;\nlet fullPatch = files.map(f => `File: ${f.filename}\\n${f.patch || ''}`).join('\\n\\n');\nreturn [{ json: { mergedPatch: fullPatch } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        -192
+      ],
+      "id": "c5b05dae-29e8-463d-b927-7460565923cf",
+      "name": "Code in JavaScript4"
+    },
+    {
+      "parameters": {
+        "jsCode": "function detectLanguage(filename) {\n  const ext = (filename || '').split('.').pop().toLowerCase();\n  const map = { js: 'JavaScript', ts: 'TypeScript', py: 'Python', go: 'Go', java: 'Java', rb: 'Ruby', php: 'PHP', cs: 'C#', cpp: 'C++', c: 'C', rs: 'Rust', kt: 'Kotlin', swift: 'Swift' };\n  return map[ext] || 'an unspecified language';\n}\n\nconst detectedLanguage = $('extracting diff').first().json.files ? detectLanguage($('extracting diff').first().json.files[0].filename) : 'an unspecified language';\n\nconst tasks = [\n  { key: 'quality', label: 'Code Quality', schema: '{ \"improvements\": [\"...\"], \"regressions\": [\"...\"] }', instructions: 'Look for: reduced duplication, better naming, smaller functions, better error handling, improved structure (improvements) vs increased complexity, large functions, new code smells, dead code, hardcoded values (regressions).' },\n  { key: 'bugs', label: 'Bug Hunter', schema: '{ \"bugs\": [{ \"issue\": \"...\", \"location\": \"...\", \"severity\": \"high|medium|low\" }] }', instructions: 'Check for: null/undefined not checked, missing error handling, unhandled promises, race conditions, missing input validation.' },\n  { key: 'security', label: 'Security Audit', schema: '{ \"findings\": [{ \"issue\": \"...\", \"location\": \"...\", \"severity\": \"HIGH|MEDIUM|LOW\" }] }', instructions: 'Check for: exposed secrets/API keys, JWT misconfiguration, missing auth checks, SQL/NoSQL injection risk, missing rate limiting on sensitive endpoints.' }\n];\n\nreturn tasks.map(t => {\n  const fullPrompt = `Task: ${t.label}\n\nThis diff is primarily in ${detectedLanguage}. Apply idioms and common pitfalls specific to that language.\n\nRespond in this exact JSON shape:\n${t.schema}\n\nInstructions: ${t.instructions}\n\nIf nothing is found, return empty arrays. Do not invent issues.\n\nDIFF: ${ $input.first().json.mergedPatch } `;\n\n  return { json: { ...t, detectedLanguage, fullPrompt } };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        -160
+      ],
+      "id": "0ada0809-b94f-4f0b-bb66-47937de62408",
+      "name": "Code in JavaScript5"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama-3.3-70b-versatile\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are a precise code reviewer. You only report what's visible in the diff. Respond with ONLY valid JSON matching the schema given, no markdown formatting, no extra commentary.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"{{ JSON.stringify($json.fullPrompt).slice(1, -1) }}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        608,
+        -160
+      ],
+      "id": "245fd780-c531-46e0-ab5b-a244d622512b",
+      "name": "HTTP Request",
+      "retryOnFail": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpMultipleHeadersAuth": {
+          "id": "JNdge867VbCYxAB8",
+          "name": "Multiple Headers Auth account"
+        },
+        "httpHeaderAuth": {
+          "id": "dHafKxqUQY1lw2Vh",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $('code summary through ai').first().json;\nconst commitData = $('Extract Commit Info').first().json;\nconst regexData = $('regex').first().json;\n\nfunction escapeHtml(str) {\n  if (!str) return '';\n  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n}\n\nfunction listOrEmptyTable(items, renderFn, emptyText) {\n  if (!items || !items.length) {\n    return `<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n      <tbody>\n        <tr>\n          <td style=\"font-size: 14px; color: #475569; font-style: italic; line-height: 1.5; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(emptyText)}</td>\n        </tr>\n      </tbody>\n    </table>`;\n  }\n  return `<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n    <tbody>\n      ${items.map(renderFn).join('')}\n    </tbody>\n  </table>`;\n}\n\nfunction renderBugsTable(bugs) {\n  if (!bugs || !bugs.length) {\n    return `<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n      <tbody>\n        <tr>\n          <td style=\"font-size: 14px; color: #475569; font-style: italic; line-height: 1.5; font-family: 'Inter', Arial, sans-serif;\">No bugs found.</td>\n        </tr>\n      </tbody>\n    </table>`;\n  }\n  \n  const rows = bugs.map(b => {\n    const sev = (b.severity || '').toUpperCase();\n    let bg = '#fee2e2', border = '#fca5a5', text = '#991b1b'; // HIGH\n    if (sev === 'MEDIUM') {\n      bg = '#fef3c7'; border = '#fcd34d'; text = '#92400e';\n    } else if (sev === 'LOW') {\n      bg = '#dbeafe'; border = '#bfdbfe'; text = '#1e40af';\n    }\n    \n    return `\n      <tr>\n        <td valign=\"top\" style=\"padding: 14px 16px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; width: 80px;\">\n          <table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color: ${bg}; border: 1px solid ${border}; border-radius: 4px; width: 64px;\">\n            <tbody>\n              <tr>\n                <td align=\"center\" style=\"color: ${text}; font-size: 9px; font-weight: 700; letter-spacing: 0.05em; padding: 2px 4px; line-height: 12px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(sev)}</td>\n              </tr>\n            </tbody>\n          </table>\n        </td>\n        <td valign=\"top\" style=\"padding: 14px 16px; font-size: 13px; color: #334155; font-weight: 500; line-height: 1.4; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">\n          ${escapeHtml(b.issue)}\n        </td>\n        <td valign=\"top\" style=\"padding: 14px 16px; border-bottom: 1px solid #e2e8f0; width: 220px;\">\n          <table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px;\">\n            <tbody>\n              <tr>\n                <td style=\"font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace; font-size: 11px; color: #475569; padding: 4px 8px; line-height: 1.2; white-space: nowrap;\">\n                  ${escapeHtml(b.location)}\n                </td>\n              </tr>\n            </tbody>\n          </table>\n        </td>\n      </tr>\n    `;\n  }).join('');\n\n  return `\n    <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse: collapse; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 4px; overflow: hidden; font-family: 'Inter', Arial, sans-serif;\">\n      <thead>\n        <tr style=\"background-color: #f8fafc;\">\n          <th width=\"80\" align=\"left\" style=\"font-size: 11px; font-weight: 600; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; padding: 12px 16px; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">Severity</th>\n          <th align=\"left\" style=\"font-size: 11px; font-weight: 600; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; padding: 12px 16px; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">Description</th>\n          <th width=\"220\" align=\"left\" style=\"font-size: 11px; font-weight: 600; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; padding: 12px 16px; border-bottom: 2px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">Location / Signature</th>\n        </tr>\n      </thead>\n      <tbody>\n        ${rows}\n      </tbody>\n    </table>\n  `;\n}\n\nfunction renderSecurityTable(findings) {\n  if (!findings || !findings.length) {\n    return `<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n      <tbody>\n        <tr>\n          <td style=\"font-size: 14px; color: #475569; font-style: italic; line-height: 1.5; font-family: 'Inter', Arial, sans-serif;\">No security findings.</td>\n        </tr>\n      </tbody>\n    </table>`;\n  }\n\n  const rows = findings.map(f => {\n    const sev = (f.severity || '').toUpperCase();\n    let bg = '#fee2e2', border = '#fca5a5', text = '#991b1b'; // HIGH\n    if (sev === 'MEDIUM') {\n      bg = '#fef3c7'; border = '#fcd34d'; text = '#92400e';\n    } else if (sev === 'LOW') {\n      bg = '#dbeafe'; border = '#bfdbfe'; text = '#1e40af';\n    }\n\n    return `\n      <tr>\n        <td valign=\"middle\" style=\"padding: 12px 16px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; width: 80px;\">\n          <table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color: ${bg}; border: 1px solid ${border}; border-radius: 4px; width: 64px;\">\n            <tbody>\n              <tr>\n                <td align=\"center\" style=\"color: ${text}; font-size: 9px; font-weight: 700; letter-spacing: 0.05em; padding: 2px 4px; line-height: 12px; text-transform: uppercase; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(sev)}</td>\n              </tr>\n            </tbody>\n          </table>\n        </td>\n        <td valign=\"middle\" style=\"padding: 12px 16px; font-size: 13px; color: #334155; font-weight: 600; line-height: 1.4; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">\n          ${escapeHtml(f.issue)}\n        </td>\n        <td valign=\"middle\" style=\"padding: 12px 16px; border-bottom: 1px solid #e2e8f0; width: 120px;\">\n          <table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 4px;\">\n            <tbody>\n              <tr>\n                <td style=\"font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace; font-size: 11px; color: #475569; padding: 4px 8px; font-weight: 600; line-height: 1; white-space: nowrap;\">\n                  ${escapeHtml(f.location)}\n                </td>\n              </tr>\n            </tbody>\n          </table>\n        </td>\n      </tr>\n    `;\n  }).join('');\n\n  return `\n    <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse: collapse; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 4px; overflow: hidden; font-family: 'Inter', Arial, sans-serif;\">\n      <thead>\n        <tr style=\"background-color: #f8fafc;\">\n          <th width=\"80\" align=\"left\" style=\"font-size: 11px; font-weight: 600; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; padding: 12px 16px; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">Severity</th>\n          <th align=\"left\" style=\"font-size: 11px; font-weight: 600; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; padding: 12px 16px; border-right: 1px solid #e2e8f0; border-bottom: 2px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">Vulnerability</th>\n          <th width=\"120\" align=\"left\" style=\"font-size: 11px; font-weight: 600; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; padding: 12px 16px; border-bottom: 2px solid #e2e8f0; font-family: 'Inter', Arial, sans-serif;\">Location</th>\n        </tr>\n      </thead>\n      <tbody>\n        ${rows}\n      </tbody>\n    </table>\n  `;\n}\n\nconst improvementsHtml = listOrEmptyTable(r.quality?.improvements, i => `\n  <tr>\n    <td width=\"16\" valign=\"top\" style=\"font-size: 14px; color: #10b981; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">•</td>\n    <td valign=\"top\" style=\"font-size: 14px; color: #334155; font-weight: 500; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(i)}</td>\n  </tr>\n`, 'None notable.');\n\nconst regressionsHtml = listOrEmptyTable(r.quality?.regressions, i => `\n  <tr>\n    <td width=\"16\" valign=\"top\" style=\"font-size: 14px; color: #f59e0b; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">•</td>\n    <td valign=\"top\" style=\"font-size: 14px; color: #334155; font-weight: 500; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(i)}</td>\n  </tr>\n`, 'None notable.');\n\nconst bugsHtml = renderBugsTable(r.bugs?.bugs);\nconst securityHtml = renderSecurityTable(r.security?.findings);\n\nconst regexHtml = listOrEmptyTable(regexData.regexHits, h => `\n  <tr>\n    <td width=\"16\" valign=\"top\" style=\"font-size: 14px; color: #8b5cf6; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">•</td>\n    <td valign=\"top\" style=\"font-size: 14px; color: #334155; font-weight: 500; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(h)}</td>\n  </tr>\n`, 'No pattern matches.');\n\nconst filesListHtml = (commitData.filesChangedText || '').split('\\n').filter(Boolean).map(f => `\n  <tr>\n    <td style=\"padding-bottom: 6px;\">\n      <table cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n        <tbody>\n          <tr>\n            <td style=\"background-color: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 8px; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #0f172a; font-weight: 600; line-height: 1;\">\n              ${escapeHtml(f)}\n            </td>\n          </tr>\n        </tbody>\n      </table>\n    </td>\n  </tr>\n`).join('');\n\nconst filesChangedTableHtml = filesListHtml \n  ? `<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tbody>${filesListHtml}</tbody></table>`\n  : `<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tbody><tr><td style=\"font-size: 14px; color: #475569; font-style: italic; line-height: 1.5; font-family: 'Inter', Arial, sans-serif;\">No files changed.</td></tr></tbody></table>`;\n\nconst commitsListHtml = listOrEmptyTable(\n  (commitData.summaryText || '').split('\\n').filter(Boolean),\n  c => `\n    <tr>\n      <td width=\"16\" valign=\"top\" style=\"font-size: 14px; color: #64748b; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">▪</td>\n      <td valign=\"top\" style=\"font-size: 14px; color: #334155; font-weight: 500; line-height: 1.5; padding-bottom: 6px; font-family: 'Inter', Arial, sans-serif;\">${escapeHtml(c.replace(/^- /, ''))}</td>\n    </tr>\n  `,\n  'No commits.'\n);\n\nfunction section(title, contentHtml, accentColor) {\n  return `\n  <tr>\n    <td style=\"padding: 0 0 24px 0;\">\n      <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-left: 3px solid ${accentColor}; background-color: #f8fafc; border-top: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; border-radius: 0 4px 4px 0; border-collapse: separate;\">\n        <tbody>\n          <tr>\n            <td style=\"padding: 16px 20px;\">\n              <h2 style=\"margin: 0 0 10px 0; font-size: 11px; font-weight: 600; color: ${accentColor === '#64748b' ? '#475569' : accentColor}; text-transform: uppercase; letter-spacing: 0.05em; font-family: 'Inter', Arial, sans-serif;\">\n                ${title}\n              </h2>\n              ${contentHtml}\n            </td>\n          </tr>\n        </tbody>\n      </table>\n    </td>\n  </tr>`;\n}\n\nconst html = `\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Code Review Report</title>\n  <link href=\"https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap\" rel=\"stylesheet\">\n  <!--[if mso]>\n  <style type=\"text/css\">\n    body, table, td, h1, h2, p, span, li, a { font-family: Arial, sans-serif !important; }\n  </style>\n  <![endif]-->\n</head>\n<body style=\"margin: 0; padding: 0; background-color: #f8fafc; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;\">\n  <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color: #f8fafc; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 24px 0;\">\n    <tbody>\n      <tr>\n        <td align=\"center\" style=\"padding: 16px;\">\n          <table width=\"640\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.1); border-collapse: separate; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\">\n            <tbody>\n              <tr>\n                <td style=\"background-color: #0f172a; padding: 32px 32px 28px 32px; border-bottom: 1px solid #1e293b;\">\n                  <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n                    <tbody>\n                      <tr>\n                        <td style=\"padding: 0;\">\n                          <table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin-bottom: 12px;\">\n                            <tbody>\n                              <tr>\n                                <td style=\"background-color: #1e293b; border: 1px solid #334155; border-radius: 4px; padding: 4px 10px; color: #94a3b8; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; line-height: 1; font-family: 'Inter', Arial, sans-serif;\">\n                                  AI Automation Pipeline\n                                </td>\n                              </tr>\n                            </tbody>\n                          </table>\n                          <h1 style=\"margin: 0; color: #ffffff; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; font-family: 'Inter', Arial, sans-serif;\">\n                            Code Review Report\n                          </h1>\n                          <p style=\"margin: 8px 0 0 0; color: #64748b; font-size: 13px; font-weight: 500; font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace; letter-spacing: -0.2px; line-height: 1.4;\">\n                            ${escapeHtml(commitData.repoName)} <span style=\"color: #334155; margin: 0 6px;\">•</span> pushed by ${escapeHtml(commitData.pusher)}\n                          </p>\n                        </td>\n                      </tr>\n                    </tbody>\n                  </table>\n                </td>\n              </tr>\n              <tr>\n                <td style=\"padding: 32px; background-color: #ffffff;\">\n                  <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n                    <tbody>\n                      ${section('Commits (' + commitData.commitCount + ')', commitsListHtml, '#64748b')}\n                      ${section('Files Changed (' + commitData.filesChangedCount + ')', filesChangedTableHtml, '#64748b')}\n                      ${section('Code Quality &mdash; Improvements', improvementsHtml, '#10b981')}\n                      ${section('Code Quality &mdash; Potential Regressions', regressionsHtml, '#f59e0b')}\n                      ${section('Possible Bugs', bugsHtml, '#f43f5e')}\n                      ${section('Security Findings (AI)', securityHtml, '#f43f5e')}\n                      ${section('Security Findings (Pattern Scan)', regexHtml, '#8b5cf6')}\n                    </tbody>\n                  </table>\n                </td>\n              </tr>\n            </tbody>\n          </table>\n          <table width=\"640\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin-top: 20px;\">\n            <tbody>\n              <tr>\n                <td align=\"center\" style=\"color: #64748b; font-size: 11px; line-height: 1.6; text-align: center; font-family: 'Inter', Arial, sans-serif;\">\n                  Automated report generated by your AI Automation pipeline.<br>\n                  Findings may be incomplete. Please use this as a starting point for review.\n                </td>\n              </tr>\n            </tbody>\n          </table>\n        </td>\n      </tr>\n    </tbody>\n  </table>\n</body>\n</html>`;\n\nreturn [{ json: { ...commitData, reportHtml: html } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1088,
+        192
+      ],
+      "id": "77b30fdf-5a7c-4c38-90f4-5e0e58c667cb",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const commits = $input.first().json.body.commits;\nconst repoName = $input.first().json.body.repository.full_name;\nconst pusher = $input.first().json.body.pusher.name;\n\nlet filesChanged = new Set();\nlet summaryLines = [];\n\nfor (const commit of commits) {\n  summaryLines.push(`${commit.message}`);\n  [...commit.added, ...commit.removed, ...commit.modified].forEach(f => filesChanged.add(f));\n}\n\nreturn [{\n  json: {\n    repoName,\n    pusher,\n    commitCount: commits.length,\n    summaryText: summaryLines.join('\\n'),\n    filesChangedText: Array.from(filesChanged).join('\\n'),\n    filesChangedCount: filesChanged.size\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        96
+      ],
+      "id": "77dcccd7-1cfd-420b-9adb-c5a781b8bed1",
+      "name": "Extract Commit Info"
+    },
+    {
+      "parameters": {
+        "jsCode": "const diffText = $input.first().json.mergedPatch;\n\nconst patterns = [\n  { name: 'Generic API key', regex: /api[_-]?key\\s*[=:]\\s*['\"][a-zA-Z0-9_\\-]{16,}['\"]/gi },\n  { name: 'AWS Access Key', regex: /AKIA[0-9A-Z]{16}/g },\n  { name: 'Hardcoded password/secret', regex: /(password|secret)\\s*[=:]\\s*['\"][^'\"]{4,}['\"]/gi },\n  { name: 'Private key block', regex: /-----BEGIN (RSA|EC|OPENSSH) PRIVATE KEY-----/g },\n];\n\nlet regexHits = [];\nfor (const p of patterns) {\n  const matches = diffText.match(p.regex);\n  if (matches) {\n    regexHits.push(`${p.name} pattern detected (${matches.length} match${matches.length > 1 ? 'es' : ''})`);\n  }\n}\n\nreturn [{ json: { regexHits } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        48
+      ],
+      "id": "818bab83-f3bd-43b1-b956-79ee134ec024",
+      "name": "regex"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst keys = ['quality', 'bugs', 'security']; // matches the order tasks were created in\nconst results = {};\n\nitems.forEach((item, i) => {\n  const raw = item.json.choices[0].message.content;\n  let parsed;\n  try {\n    const cleaned = raw.replace(/```json\\n?/g, '').replace(/```/g, '').trim();\n    parsed = JSON.parse(cleaned);\n  } catch (e) {\n    parsed = { parseError: true, rawOutput: raw };\n  }\n  results[keys[i]] = parsed;\n});\n\nreturn [{ json: results }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        -144
+      ],
+      "id": "e5b9e1d3-fc1b-4303-89d0-863f9d8d9fd1",
+      "name": "code summary through ai",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        848,
+        192
+      ],
+      "id": "14b6f562-4b92-448a-9f3e-c25b74dd457b",
+      "name": "Merge"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "push event": {
+      "main": [
+        [
+          {
+            "node": "Extract Commit Info",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "extracting diff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "extracting diff": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript4": {
+      "main": [
+        [
+          {
+            "node": "regex",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code in JavaScript5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript5": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "code summary through ai",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Commit Info": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "regex": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "code summary through ai": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        []
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "70c1aadd-e009-4b6d-a9cf-c93e3b9ca8bb",
+  "nodeGroups": [],
+  "id": "6e3802nBz2fwsesA",
+  "tags": []
+}

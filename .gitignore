@@ -1,0 +1,26 @@
+# Environment variables
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+
+# n8n Local Data
+.n8n/
+n8n_data/
+*.sqlite
+*.db
+
+# Operating System Files
+Thumbs.db
+db.json
+Desktop.ini
+.DS_Store
+
+# Log files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+logs/
+*.log

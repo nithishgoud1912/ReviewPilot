@@ -1,0 +1,25 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: reviewpilot-n8n
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      - N8N_PORT=5678
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - NODE_ENV=production
+      - WEBHOOK_URL=${WEBHOOK_URL}
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-UTC}
+      # Required to allow n8n workflows to access environment variables in expressions
+      - N8N_ENVS_MODE=local
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # Inject API Keys as environment variables for use in workflow JSON expressions
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  n8n_data:
+    name: reviewpilot_n8n_data
