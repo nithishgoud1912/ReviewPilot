@@ -104,7 +104,7 @@ Start n8n in detached mode:
 ```bash
 docker compose up -d
 ```
-n8n will be running at `http://localhost:5678`.
+n8n will be running at `http://localhost:5678`. The editor binds to localhost by default. A local tunnel or host-level reverse proxy can still forward traffic to this address; only change `N8N_BIND_ADDRESS` if your deployment explicitly requires it.
 
 ### Step 3: Set up ngrok Tunneling
 GitHub requires a public HTTPS URL to deliver webhooks. Start an ngrok tunnel pointing to n8n's local port:
